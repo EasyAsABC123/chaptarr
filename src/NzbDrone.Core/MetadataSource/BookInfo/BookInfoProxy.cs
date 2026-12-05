@@ -46,8 +46,10 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             Formatting = Formatting.None
         };
 
+        private const int WorkSearchMissCacheLimit = 512;
         private const int V5AuthorMaxPages = 200;
         private const int V5AuthorMaxBooks = 20000;
+        private static readonly TimeSpan WorkSearchMissCacheDuration = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan V5AuthorRequestTimeout = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan V5AuthorSearchSummaryRequestTimeout = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan HardcoverSearchCacheDuration = TimeSpan.FromMinutes(5);
@@ -66,6 +68,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
         private readonly IMetadataServerHealthGate _metadataServerHealthGate;
         private readonly ICached<HashSet<string>> _cache;
         private readonly ICached<List<object>> _hardcoverSearchCache;
+        private readonly ICached<bool> _workSearchMisses;
         private readonly CachingService _authorCache;
         // private readonly IGoodreadsAutocompleteFallback _autocompleteFallback; // Removed - not used
 
@@ -95,6 +98,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             _requestBuilder = requestBuilder;
             _cache = cacheManager.GetCache<HashSet<string>>(GetType());
             _hardcoverSearchCache = cacheManager.GetCache<List<object>>(GetType(), "hardcoverSearch");
+            _workSearchMisses = cacheManager.GetCache<bool>(GetType(), "workSearchMisses");
             _logger = logger;
             _metadataServerHealthGate = metadataServerHealthGate ?? throw new ArgumentNullException(nameof(metadataServerHealthGate));
 
@@ -727,13 +731,14 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             return null;
         }
 
-        private HttpResponse ExecuteV5Request(HttpRequest request, Func<HttpRequest, HttpResponse> execute, string operation)
+        private HttpResponse ExecuteV5Request(HttpRequest request, Func<HttpRequest, HttpResponse> execute, string operation, bool isWorkSearch = false)
         {
             if (!_metadataServerHealthGate.TryBeginRequest(out var retryAfter))
             {
                 throw new MetadataServerUnavailableException(operation, retryAfter);
             }
 
+            var startedAt = DateTime.UtcNow;
             HttpResponse response;
             try
             {
@@ -741,6 +746,12 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             }
             catch (Exception ex)
             {
+                if (isWorkSearch && _metadataServerHealthGate.IsTimeoutWithRecentSuccess(ex, startedAt))
+                {
+                    _logger.Warn("Metadata work search timed out while the provider was responding to other requests");
+                    throw new MetadataServerUnavailableException(operation, MetadataServerHealthService.DefaultRateLimitRetryAfter, ex);
+                }
+
                 _metadataServerHealthGate.ReportException(ex);
                 if (IsTemporaryMetadataFailure(ex))
                 {
@@ -2520,7 +2531,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
 
         private List<Book> SearchByV5WorkId(string foreignWorkId)
         {
-            var lookup = PollV5WorkLookup(foreignWorkId);
+            var lookup = PollV5Lookup(foreignWorkId, "work", isWorkSearch: true);
 
             if (lookup.RedirectAuthor != null)
             {
@@ -3072,7 +3083,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             public Author RedirectAuthor { get; init; }
         }
 
-        private V5WorkLookupResult PollV5Lookup(string foreignBookId, string route, string authorHintProviderId = null)
+        private V5WorkLookupResult PollV5Lookup(string foreignBookId, string route, string authorHintProviderId = null, bool isWorkSearch = false)
         {
             var normalizedAuthorHint = string.Equals(route, "work", StringComparison.OrdinalIgnoreCase)
                 ? AuthorIdentity.NormalizeWorkLookupAuthorHint(foreignBookId, authorHintProviderId)
@@ -3091,21 +3102,21 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             httpRequest.SuppressHttpError = true;
             httpRequest.RequestTimeout = TimeSpan.FromSeconds(30);
 
-            HttpResponse httpResponse = null;
-            try
+            var cacheKey = httpRequest.Url.ToString();
+            if (isWorkSearch && _workSearchMisses.Find(cacheKey))
             {
-                // this may redirect to an author
-                httpResponse = ExecuteV5Request(httpRequest, _httpClient.Get, $"{route} lookup {foreignBookId}");
-            }
-            catch (Exception ex) when (ex is WebException || ex is HttpException)
-            {
-                throw;
+                throw new BookNotFoundException(foreignBookId);
             }
 
-
+            var httpResponse = ExecuteV5Request(httpRequest, _httpClient.Get, $"{route} lookup {foreignBookId}", isWorkSearch);
 
             if (httpResponse.StatusCode == HttpStatusCode.NotFound)
             {
+                if (isWorkSearch && _workSearchMisses.Count < WorkSearchMissCacheLimit)
+                {
+                    _workSearchMisses.Set(cacheKey, true, WorkSearchMissCacheDuration);
+                }
+
                 throw new BookNotFoundException(foreignBookId);
             }
 

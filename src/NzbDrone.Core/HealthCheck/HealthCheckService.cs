@@ -6,6 +6,7 @@ using NzbDrone.Common.Cache;
 using NzbDrone.Common.EnvironmentInfo;
 using NzbDrone.Common.Messaging;
 using NzbDrone.Common.Reflection;
+using NzbDrone.Core.HealthCheck.Checks;
 using NzbDrone.Core.Lifecycle;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
@@ -35,6 +36,7 @@ namespace NzbDrone.Core.HealthCheck
         private readonly Logger _logger;
 
         private readonly ICached<HealthCheck> _healthCheckResults;
+        private readonly MetadataServerCheck _metadataServerCheck;
 
         private bool _hasRunHealthChecksAfterGracePeriod = false;
         private bool _isRunningHealthChecksAfterGracePeriod = false;
@@ -48,6 +50,7 @@ namespace NzbDrone.Core.HealthCheck
                                   Logger logger)
         {
             _healthChecks = healthChecks.ToArray();
+            _metadataServerCheck = _healthChecks.OfType<MetadataServerCheck>().SingleOrDefault();
             _serverSideNotificationService = serverSideNotificationService;
             _metadataServerHealthGate = metadataServerHealthGate;
             _eventAggregator = eventAggregator;
@@ -64,7 +67,17 @@ namespace NzbDrone.Core.HealthCheck
 
         public List<HealthCheck> Results()
         {
-            return _healthCheckResults.Values.ToList();
+            var results = _healthCheckResults.Values
+                .Where(result => result.Source != typeof(MetadataServerCheck))
+                .ToList();
+
+            // Metadata transport state can change between scheduled health runs.
+            if (_metadataServerCheck?.Check() is { Type: not HealthCheckResult.Ok } metadataResult)
+            {
+                results.Add(metadataResult);
+            }
+
+            return results;
         }
 
         private Dictionary<Type, IEventDrivenHealthCheck[]> GetEventDrivenHealthChecks()

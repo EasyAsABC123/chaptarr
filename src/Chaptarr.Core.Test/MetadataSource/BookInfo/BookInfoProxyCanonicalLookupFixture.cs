@@ -128,6 +128,52 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
         }
 
         [Test]
+        public void should_reuse_a_confirmed_missing_work_only_for_search()
+        {
+            var client = new RecordingHttpClient(request =>
+                new HttpResponse(request, new HttpHeader(), "", HttpStatusCode.NotFound));
+            var proxy = CreateProxy(client);
+
+            Assert.That(proxy.SearchForNewBook("gr:3046572", null), Is.Empty);
+            Assert.That(proxy.SearchForNewBook("gr:3046572", null), Is.Empty);
+            Assert.That(client.Requests, Has.Count.EqualTo(1));
+            Assert.That(proxy.SearchForNewBook("gr:3046573", null), Is.Empty);
+            Assert.Throws<BookNotFoundException>(() => proxy.GetWorkInfo("gr:3046572"));
+            Assert.That(client.Requests, Has.Count.EqualTo(3));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void should_only_open_the_shared_gate_for_a_search_timeout_without_recent_success(bool recentSuccess)
+        {
+            var configService = DispatchProxy.Create<IConfigService, ConfigServiceProxy>();
+            var gate = CreateHealthGate(configService);
+            if (recentSuccess)
+            {
+                gate.ReportResponse(new HttpResponse(new HttpRequest("http://metadata/control"), new HttpHeader(), "{}", HttpStatusCode.OK));
+            }
+
+            var client = new RecordingHttpClient(_ => throw new WebException("Http request timed out", WebExceptionStatus.Timeout));
+            var proxy = CreateProxy(client, gate);
+
+            Assert.Throws<MetadataServerUnavailableException>(() => proxy.SearchForNewBook("gr:3046572", null));
+            Assert.That(gate.CanAttemptWithoutProbe(out _), Is.EqualTo(recentSuccess));
+        }
+
+        [Test]
+        public void should_keep_rate_limits_shared_even_after_a_recent_success()
+        {
+            var configService = DispatchProxy.Create<IConfigService, ConfigServiceProxy>();
+            var gate = CreateHealthGate(configService);
+            gate.ReportResponse(new HttpResponse(new HttpRequest("http://metadata/control"), new HttpHeader(), "{}", HttpStatusCode.OK));
+            var proxy = CreateProxy(new RecordingHttpClient(request =>
+                new HttpResponse(request, new HttpHeader(), "", HttpStatusCode.TooManyRequests)), gate);
+
+            Assert.Throws<MetadataServerUnavailableException>(() => proxy.SearchForNewBook("gr:3046572", null));
+            Assert.That(gate.CanAttemptWithoutProbe(out _), Is.False);
+        }
+
+        [Test]
         public void should_look_up_a_goodreads_author_term_under_the_goodreads_provider()
         {
             // The id in "author:2514" is a Goodreads author id. Sent bare it used to be resolved

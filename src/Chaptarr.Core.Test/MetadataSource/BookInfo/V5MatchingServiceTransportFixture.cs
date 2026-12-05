@@ -69,6 +69,8 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
             {
             }
 
+            public bool IsTimeoutWithRecentSuccess(Exception exception, DateTime requestStartedAt) => false;
+
             public void Reset()
             {
             }
