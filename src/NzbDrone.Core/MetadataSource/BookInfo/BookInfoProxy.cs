@@ -46,10 +46,8 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             Formatting = Formatting.None
         };
 
-        private const int WorkSearchMissCacheLimit = 512;
         private const int V5AuthorMaxPages = 200;
         private const int V5AuthorMaxBooks = 20000;
-        private static readonly TimeSpan WorkSearchMissCacheDuration = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan V5AuthorRequestTimeout = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan V5AuthorSearchSummaryRequestTimeout = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan HardcoverSearchCacheDuration = TimeSpan.FromMinutes(5);
@@ -68,7 +66,6 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
         private readonly IMetadataServerHealthGate _metadataServerHealthGate;
         private readonly ICached<HashSet<string>> _cache;
         private readonly ICached<List<object>> _hardcoverSearchCache;
-        private readonly ICached<bool> _workSearchMisses;
         private readonly CachingService _authorCache;
         // private readonly IGoodreadsAutocompleteFallback _autocompleteFallback; // Removed - not used
 
@@ -98,7 +95,6 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             _requestBuilder = requestBuilder;
             _cache = cacheManager.GetCache<HashSet<string>>(GetType());
             _hardcoverSearchCache = cacheManager.GetCache<List<object>>(GetType(), "hardcoverSearch");
-            _workSearchMisses = cacheManager.GetCache<bool>(GetType(), "workSearchMisses");
             _logger = logger;
             _metadataServerHealthGate = metadataServerHealthGate ?? throw new ArgumentNullException(nameof(metadataServerHealthGate));
 
@@ -3102,21 +3098,10 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             httpRequest.SuppressHttpError = true;
             httpRequest.RequestTimeout = TimeSpan.FromSeconds(30);
 
-            var cacheKey = httpRequest.Url.ToString();
-            if (isWorkSearch && _workSearchMisses.Find(cacheKey))
-            {
-                throw new BookNotFoundException(foreignBookId);
-            }
-
             var httpResponse = ExecuteV5Request(httpRequest, _httpClient.Get, $"{route} lookup {foreignBookId}", isWorkSearch);
 
             if (httpResponse.StatusCode == HttpStatusCode.NotFound)
             {
-                if (isWorkSearch && _workSearchMisses.Count < WorkSearchMissCacheLimit)
-                {
-                    _workSearchMisses.Set(cacheKey, true, WorkSearchMissCacheDuration);
-                }
-
                 throw new BookNotFoundException(foreignBookId);
             }
 

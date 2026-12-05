@@ -128,7 +128,7 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
         }
 
         [Test]
-        public void should_reuse_a_confirmed_missing_work_only_for_search()
+        public void should_revalidate_a_missing_work_on_the_next_search()
         {
             var client = new RecordingHttpClient(request =>
                 new HttpResponse(request, new HttpHeader(), "", HttpStatusCode.NotFound));
@@ -136,10 +136,7 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
 
             Assert.That(proxy.SearchForNewBook("gr:3046572", null), Is.Empty);
             Assert.That(proxy.SearchForNewBook("gr:3046572", null), Is.Empty);
-            Assert.That(client.Requests, Has.Count.EqualTo(1));
-            Assert.That(proxy.SearchForNewBook("gr:3046573", null), Is.Empty);
-            Assert.Throws<BookNotFoundException>(() => proxy.GetWorkInfo("gr:3046572"));
-            Assert.That(client.Requests, Has.Count.EqualTo(3));
+            Assert.That(client.Requests, Has.Count.EqualTo(2));
         }
 
         [TestCase(true)]
