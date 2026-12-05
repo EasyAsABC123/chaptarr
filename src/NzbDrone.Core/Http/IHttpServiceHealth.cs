@@ -18,8 +18,9 @@ namespace NzbDrone.Core.Http
     {
         /// <summary>Classifies HTTP and transport failures; never-connected failures, including proxy tunnels,
         /// take precedence over attached statuses except rate limits. responseFailure may only specify
-        /// AccessDenied or InvalidResponse for a service-specific response.</summary>
-        HttpServiceResult ReportResult(string sourceName, HttpResponse response = null, Exception exception = null, bool serverErrorsAreOutages = false, string context = null, string label = null, string failureMessage = null, HttpServiceResult? responseFailure = null);
+        /// AccessDenied or InvalidResponse for a service-specific response. A request timeout without an
+        /// HTTP response can be treated as inconclusive for operations whose latency varies by resource.</summary>
+        HttpServiceResult ReportResult(string sourceName, HttpResponse response = null, Exception exception = null, bool serverErrorsAreOutages = false, string context = null, string label = null, string failureMessage = null, HttpServiceResult? responseFailure = null, bool requestTimeoutIsInconclusive = false);
         HttpServiceStatus GetStatus(string sourceName);
         void ReportSuccess(string sourceName, string label = null);
         void ReportFailure(string sourceName, Exception exception);

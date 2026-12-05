@@ -153,6 +153,39 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
             AssertRequests(client, kind);
         }
 
+        [TestCase(LookupKind.Work, false)]
+        [TestCase(LookupKind.Legacy, false)]
+        [TestCase(LookupKind.Edition, true)]
+        public void only_work_lookup_timeouts_leave_unrelated_requests_available(LookupKind kind, bool expectsBackoff)
+        {
+            var timeout = new WebException("Metadata timeout", WebExceptionStatus.Timeout);
+            var client = new RecordingHttpClient(request =>
+            {
+                if (!Uri.UnescapeDataString(request.Url.Path).EndsWith("/work/hc:312460", StringComparison.Ordinal))
+                {
+                    throw timeout;
+                }
+
+                return Response(request, HttpStatusCode.OK, BookInfoProxyCanonicalLookupFixture.SecondaryEditionAliasesPayload);
+            });
+            var proxy = BookInfoProxyCanonicalLookupFixture.CreateProxy(client);
+            var failure = Assert.Throws<BookInfoException>(() => Lookup(proxy, kind));
+            Assert.That(failure.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+            Assert.That(failure.InnerException, Is.SameAs(timeout));
+
+            if (expectsBackoff)
+            {
+                var blocked = Assert.Throws<BookInfoException>(() => proxy.GetWorkInfo("hc:312460"));
+                Assert.That(blocked.Message, Does.Contain("temporarily unavailable"));
+                Assert.That(client.Requests, Has.Count.EqualTo(1));
+            }
+            else
+            {
+                Assert.That(proxy.GetWorkInfo("hc:312460").Item2.Title, Is.EqualTo("Dune"));
+                Assert.That(client.Requests, Has.Count.EqualTo(2));
+            }
+        }
+
         [TestCase(LookupKind.Work, "not JSON")]
         [TestCase(LookupKind.Edition, "not JSON")]
         [TestCase(LookupKind.Legacy, "not JSON")]

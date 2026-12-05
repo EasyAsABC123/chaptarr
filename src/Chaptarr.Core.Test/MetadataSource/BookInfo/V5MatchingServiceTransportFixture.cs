@@ -68,7 +68,7 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
             {
             }
 
-            public void ReportException(Exception exception)
+            public void ReportException(Exception exception, bool requestTimeoutIsInconclusive = false)
             {
             }
 

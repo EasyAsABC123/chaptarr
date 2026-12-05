@@ -12,7 +12,7 @@ namespace NzbDrone.Core.MetadataSource
         bool CanAttemptWithoutProbe(out TimeSpan retryAfter);
         bool CanBeginRequest(out TimeSpan retryAfter);
         void ReportResponse(HttpResponse response);
-        void ReportException(Exception exception);
+        void ReportException(Exception exception, bool requestTimeoutIsInconclusive = false);
         void Reset();
         string SourceName { get; }
     }
@@ -62,12 +62,12 @@ namespace NzbDrone.Core.MetadataSource
             }
         }
 
-        public void ReportException(Exception exception)
+        public void ReportException(Exception exception, bool requestTimeoutIsInconclusive = false)
         {
-            ReportResult((exception as HttpException)?.Response, exception);
+            ReportResult((exception as HttpException)?.Response, exception, requestTimeoutIsInconclusive);
         }
 
-        private void ReportResult(HttpResponse response, Exception exception = null)
+        private void ReportResult(HttpResponse response, Exception exception = null, bool requestTimeoutIsInconclusive = false)
         {
             if (string.Equals(response?.Headers?.GetSingleValue("X-Cache-Status"), "HIT", StringComparison.OrdinalIgnoreCase))
             {
@@ -78,7 +78,7 @@ namespace NzbDrone.Core.MetadataSource
 
             var failureMessage = HttpTransportErrors.GetStatusMessage(response, exception, "Metadata server returned");
             if (!HttpServiceHealth.OpensBackoff(_healthService.ReportResult(SourceName, response, exception, serverErrorsAreOutages: true,
-                label: "Metadata server " + SourceName, failureMessage: failureMessage)))
+                label: "Metadata server " + SourceName, failureMessage: failureMessage, requestTimeoutIsInconclusive: requestTimeoutIsInconclusive)))
             {
                 _logger.Trace(exception, "Metadata server request completed without opening the backoff");
             }

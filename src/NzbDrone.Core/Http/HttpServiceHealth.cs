@@ -32,7 +32,7 @@ namespace NzbDrone.Core.Http
         }
 
         public HttpServiceResult ReportResult(string sourceName, HttpResponse response = null, Exception exception = null,
-            bool serverErrorsAreOutages = false, string context = null, string label = null, string failureMessage = null, HttpServiceResult? responseFailure = null)
+            bool serverErrorsAreOutages = false, string context = null, string label = null, string failureMessage = null, HttpServiceResult? responseFailure = null, bool requestTimeoutIsInconclusive = false)
         {
             if (responseFailure.HasValue && responseFailure is not (HttpServiceResult.AccessDenied or HttpServiceResult.InvalidResponse))
             {
@@ -44,7 +44,9 @@ namespace NzbDrone.Core.Http
                 response ??= (exception as HttpException)?.Response;
                 var statusCode = HttpTransportErrors.GetStatusCode(response, exception);
                 var connectionFailure = HttpTransportErrors.IsConnectionNotEstablished(exception) || statusCode == HttpStatusCode.ProxyAuthenticationRequired;
-                if (!responseFailure.HasValue && exception != null && (int?)statusCode is >= 200 and < 300)
+                var isolatedTimeout = requestTimeoutIsInconclusive && !statusCode.HasValue &&
+                    exception is TimeoutException or WebException { Status: WebExceptionStatus.Timeout };
+                if (!responseFailure.HasValue && (isolatedTimeout || (exception != null && (int?)statusCode is >= 200 and < 300)))
                 {
                     ReportInconclusive(sourceName);
                     return HttpServiceResult.Inconclusive;

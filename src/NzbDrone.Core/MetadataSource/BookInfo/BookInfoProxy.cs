@@ -732,7 +732,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             return null;
         }
 
-        private HttpResponse ExecuteV5Request(HttpRequest request, Func<HttpRequest, HttpResponse> execute, string operation)
+        private HttpResponse ExecuteV5Request(HttpRequest request, Func<HttpRequest, HttpResponse> execute, string operation, bool requestTimeoutIsInconclusive = false)
         {
             if (!_metadataServerHealthGate.TryBeginRequest(out var retryAfter))
             {
@@ -749,7 +749,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             }
             catch (Exception ex)
             {
-                _metadataServerHealthGate.ReportException(ex);
+                _metadataServerHealthGate.ReportException(ex, requestTimeoutIsInconclusive);
                 throw;
             }
         }
@@ -2912,7 +2912,8 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
 
         private V5Resource.V5WorkResponse PollV5Lookup(string foreignBookId, string route, string authorHintProviderId = null)
         {
-            var normalizedAuthorHint = string.Equals(route, "work", StringComparison.OrdinalIgnoreCase)
+            var isWorkLookup = string.Equals(route, "work", StringComparison.OrdinalIgnoreCase);
+            var normalizedAuthorHint = isWorkLookup
                 ? AuthorIdentity.NormalizeWorkLookupAuthorHint(foreignBookId, authorHintProviderId)
                 : null;
 
@@ -2931,7 +2932,9 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
                 httpRequest.SuppressHttpError = true;
                 httpRequest.RequestTimeout = TimeSpan.FromSeconds(30);
 
-                var httpResponse = ExecuteV5Request(httpRequest, _httpClient.Get, $"{route} lookup {foreignBookId}");
+                // A single work may take longer to resolve even when the server can serve other requests.
+                var httpResponse = ExecuteV5Request(httpRequest, _httpClient.Get, $"{route} lookup {foreignBookId}",
+                    requestTimeoutIsInconclusive: isWorkLookup);
 
                 if (httpResponse.StatusCode == HttpStatusCode.TooManyRequests)
                 {
