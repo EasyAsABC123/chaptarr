@@ -7,6 +7,7 @@ namespace NzbDrone.Core.MetadataSource
         MetadataServerStatus GetStatus(string sourceName);
         void ReportSuccess(string sourceName);
         void ReportFailure(string sourceName, Exception exception);
+        bool ReportWorkSearchTimeout(string sourceName, string workKey, DateTime startedAt, Exception exception);
         void ReportRateLimited(string sourceName, TimeSpan? retryAfter = null);
         void ReportInconclusive(string sourceName);
         void Reset(string sourceName);
@@ -27,5 +28,7 @@ namespace NzbDrone.Core.MetadataSource
         public int EscalationLevel { get; set; }
         public bool ProbeInProgress { get; set; }
         public DateTime? ProbeStartedAt { get; set; }
+        internal string LastTimedOutWorkSearch { get; set; }
+        internal DateTime? LastWorkSearchTimeoutAt { get; set; }
     }
 }

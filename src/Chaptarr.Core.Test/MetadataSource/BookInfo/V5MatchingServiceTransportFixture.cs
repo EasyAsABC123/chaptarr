@@ -69,7 +69,7 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
             {
             }
 
-            public bool IsTimeoutWithRecentSuccess(Exception exception, DateTime requestStartedAt) => false;
+            public bool ReportWorkSearchTimeout(string workKey, DateTime startedAt, Exception exception) => false;
 
             public void Reset()
             {

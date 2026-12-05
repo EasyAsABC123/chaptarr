@@ -14,7 +14,7 @@ namespace NzbDrone.Core.MetadataSource
         bool CanAttemptWithoutProbe(out TimeSpan retryAfter);
         void ReportResponse(HttpResponse response);
         void ReportException(Exception exception);
-        bool IsTimeoutWithRecentSuccess(Exception exception, DateTime requestStartedAt);
+        bool ReportWorkSearchTimeout(string workKey, DateTime startedAt, Exception exception);
         void Reset();
         string SourceName { get; }
     }
@@ -104,18 +104,9 @@ namespace NzbDrone.Core.MetadataSource
             _logger.Trace(exception, "Metadata server request failed with non-circuit-breaking exception");
         }
 
-        public bool IsTimeoutWithRecentSuccess(Exception exception, DateTime requestStartedAt)
+        public bool ReportWorkSearchTimeout(string workKey, DateTime startedAt, Exception exception)
         {
-            if (exception is not WebException { Status: WebExceptionStatus.Timeout })
-            {
-                return false;
-            }
-
-            // A recent remote response distinguishes an individual slow lookup from an
-            // unresponsive provider. An open circuit still needs a real recovery probe.
-            var status = _healthService.GetStatus(SourceName);
-            return status.IsHealthy && !status.IsRateLimited &&
-                   status.LastSuccess >= requestStartedAt.AddSeconds(-15);
+            return _healthService.ReportWorkSearchTimeout(SourceName, workKey, startedAt, exception);
         }
 
         private static string GetMetadataServerSourceName(string metadataServerUrl)

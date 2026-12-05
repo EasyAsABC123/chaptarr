@@ -14,6 +14,31 @@ namespace Chaptarr.Core.Test.MetadataSource
         private const string Source = "https://api2.chaptarr.com";
 
         [Test]
+        public void should_keep_an_active_rate_limit_when_an_older_work_search_times_out()
+        {
+            var service = new MetadataServerHealthService(LogManager.GetCurrentClassLogger());
+            var startedAt = DateTime.UtcNow;
+            service.ReportRateLimited(Source, TimeSpan.FromMinutes(10));
+
+            Assert.That(service.ReportWorkSearchTimeout(Source, "gr:123", startedAt, new TimeoutException()), Is.False);
+            Assert.That(service.TryBeginRequest(Source, out var retryAfter), Is.False);
+            Assert.That(retryAfter.TotalMinutes, Is.InRange(9, 10));
+        }
+
+        [Test]
+        public void should_keep_a_late_work_timeout_from_counting_against_a_newer_response()
+        {
+            var service = new MetadataServerHealthService(LogManager.GetCurrentClassLogger());
+            var startedAt = DateTime.UtcNow.AddSeconds(-1);
+            var timeout = new TimeoutException();
+            service.ReportSuccess(Source);
+
+            Assert.That(service.ReportWorkSearchTimeout(Source, "gr:123", startedAt, timeout), Is.True);
+            Assert.That(service.ReportWorkSearchTimeout(Source, "gr:456", startedAt, timeout), Is.True);
+            Assert.That(service.TryBeginRequest(Source, out _), Is.True);
+        }
+
+        [Test]
         public void should_open_short_cooldown_then_allow_single_probe()
         {
             var service = new MetadataServerHealthService(LogManager.GetCurrentClassLogger());

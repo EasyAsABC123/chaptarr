@@ -727,7 +727,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             return null;
         }
 
-        private HttpResponse ExecuteV5Request(HttpRequest request, Func<HttpRequest, HttpResponse> execute, string operation, bool isWorkSearch = false)
+        private HttpResponse ExecuteV5Request(HttpRequest request, Func<HttpRequest, HttpResponse> execute, string operation, string workSearchId = null)
         {
             if (!_metadataServerHealthGate.TryBeginRequest(out var retryAfter))
             {
@@ -742,13 +742,18 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             }
             catch (Exception ex)
             {
-                if (isWorkSearch && _metadataServerHealthGate.IsTimeoutWithRecentSuccess(ex, startedAt))
+                if (workSearchId != null && ex is WebException { Status: WebExceptionStatus.Timeout })
                 {
-                    _logger.Warn("Metadata work search timed out while the provider was responding to other requests");
-                    throw new MetadataServerUnavailableException(operation, MetadataServerHealthService.DefaultRateLimitRetryAfter, ex);
+                    if (_metadataServerHealthGate.ReportWorkSearchTimeout(workSearchId, startedAt, ex))
+                    {
+                        _logger.Warn("Metadata work search timed out without a corroborating provider failure");
+                        throw new MetadataServerUnavailableException(operation, MetadataServerHealthService.DefaultRateLimitRetryAfter, ex);
+                    }
                 }
-
-                _metadataServerHealthGate.ReportException(ex);
+                else
+                {
+                    _metadataServerHealthGate.ReportException(ex);
+                }
                 if (IsTemporaryMetadataFailure(ex))
                 {
                     throw new MetadataServerUnavailableException(operation, GetMetadataFailureRetryAfter(ex), ex);
@@ -3098,7 +3103,7 @@ namespace NzbDrone.Core.MetadataSource.BookInfo
             httpRequest.SuppressHttpError = true;
             httpRequest.RequestTimeout = TimeSpan.FromSeconds(30);
 
-            var httpResponse = ExecuteV5Request(httpRequest, _httpClient.Get, $"{route} lookup {foreignBookId}", isWorkSearch);
+            var httpResponse = ExecuteV5Request(httpRequest, _httpClient.Get, $"{route} lookup {foreignBookId}", isWorkSearch ? foreignBookId : null);
 
             if (httpResponse.StatusCode == HttpStatusCode.NotFound)
             {

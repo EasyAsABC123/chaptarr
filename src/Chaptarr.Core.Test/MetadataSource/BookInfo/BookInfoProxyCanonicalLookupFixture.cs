@@ -139,22 +139,39 @@ namespace Chaptarr.Core.Test.MetadataSource.BookInfo
             Assert.That(client.Requests, Has.Count.EqualTo(2));
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public void should_only_open_the_shared_gate_for_a_search_timeout_without_recent_success(bool recentSuccess)
+        [TestCase("gr:3046572", false, true)]
+        [TestCase("gr:3046573", false, false)]
+        [TestCase("gr:3046573", true, true)]
+        public void should_use_distinct_consecutive_work_timeouts_to_open_the_shared_gate(
+            string nextWork, bool receivedResponse, bool gateStaysOpenToRequests)
         {
             var configService = DispatchProxy.Create<IConfigService, ConfigServiceProxy>();
             var gate = CreateHealthGate(configService);
-            if (recentSuccess)
-            {
-                gate.ReportResponse(new HttpResponse(new HttpRequest("http://metadata/control"), new HttpHeader(), "{}", HttpStatusCode.OK));
-            }
-
             var client = new RecordingHttpClient(_ => throw new WebException("Http request timed out", WebExceptionStatus.Timeout));
             var proxy = CreateProxy(client, gate);
 
             Assert.Throws<MetadataServerUnavailableException>(() => proxy.SearchForNewBook("gr:3046572", null));
-            Assert.That(gate.CanAttemptWithoutProbe(out _), Is.EqualTo(recentSuccess));
+            Assert.That(gate.CanAttemptWithoutProbe(out _), Is.True);
+
+            if (receivedResponse)
+            {
+                gate.ReportResponse(new HttpResponse(new HttpRequest("http://metadata/control"), new HttpHeader(), "{}", HttpStatusCode.OK));
+            }
+
+            Assert.Throws<MetadataServerUnavailableException>(() => proxy.SearchForNewBook(nextWork, null));
+            Assert.That(gate.CanAttemptWithoutProbe(out _), Is.EqualTo(gateStaysOpenToRequests));
+        }
+
+        [Test]
+        public void should_report_a_required_work_timeout_to_the_shared_gate_immediately()
+        {
+            var configService = DispatchProxy.Create<IConfigService, ConfigServiceProxy>();
+            var gate = CreateHealthGate(configService);
+            var client = new RecordingHttpClient(_ => throw new WebException("Http request timed out", WebExceptionStatus.Timeout));
+            var proxy = CreateProxy(client, gate);
+
+            Assert.Throws<MetadataServerUnavailableException>(() => proxy.GetWorkInfo("gr:3046572"));
+            Assert.That(gate.CanAttemptWithoutProbe(out _), Is.False);
         }
 
         [Test]

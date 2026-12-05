@@ -10,6 +10,7 @@ namespace NzbDrone.Core.MetadataSource
         private readonly ConcurrentDictionary<string, MetadataServerStatus> _serverStatuses;
         private readonly object _syncRoot = new object();
         private static readonly TimeSpan _probeTimeout = TimeSpan.FromMinutes(2);
+        private static readonly TimeSpan _workSearchTimeoutWindow = TimeSpan.FromMinutes(1);
         public static readonly TimeSpan DefaultRateLimitRetryAfter = TimeSpan.FromSeconds(60);
         public static readonly TimeSpan MaxRateLimitRetryAfter = TimeSpan.FromMinutes(15);
 
@@ -47,6 +48,8 @@ namespace NzbDrone.Core.MetadataSource
                 status.IsRateLimited = false;
                 status.RateLimitedUntil = null;
                 status.LastErrorMessage = null;
+                status.LastWorkSearchTimeoutAt = null;
+                status.LastTimedOutWorkSearch = null;
                 status.ProbeInProgress = false;
                 status.ProbeStartedAt = null;
 
@@ -65,16 +68,53 @@ namespace NzbDrone.Core.MetadataSource
         {
             lock (_syncRoot)
             {
-                var status = GetOrCreateStatus(sourceName);
-
-                status.LastFailure = DateTime.UtcNow;
-                status.ConsecutiveFailures++;
-                status.LastErrorMessage = exception?.Message;
-                status.ProbeInProgress = false;
-                status.ProbeStartedAt = null;
-
-                OpenCircuit(status, sourceName, exception?.Message);
+                RecordFailure(GetOrCreateStatus(sourceName), sourceName, exception);
             }
+        }
+
+        public bool ReportWorkSearchTimeout(string sourceName, string workKey, DateTime startedAt, Exception exception)
+        {
+            lock (_syncRoot)
+            {
+                var status = GetOrCreateStatus(sourceName);
+                var now = DateTime.UtcNow;
+                // A request started before a current rate-limit window cannot shorten it.
+                if (status.IsRateLimited && status.RateLimitedUntil > now)
+                {
+                    return false;
+                }
+
+                if (status.IsHealthy && status.LastSuccess >= startedAt)
+                {
+                    return true;
+                }
+
+                var recentTimeout = status.LastWorkSearchTimeoutAt >= now - _workSearchTimeoutWindow;
+                if (!status.IsHealthy || (recentTimeout &&
+                    !string.Equals(status.LastTimedOutWorkSearch, workKey, StringComparison.Ordinal)))
+                {
+                    RecordFailure(status, sourceName, exception);
+                    return false;
+                }
+
+                if (!recentTimeout)
+                {
+                    status.LastTimedOutWorkSearch = workKey;
+                    status.LastWorkSearchTimeoutAt = now;
+                }
+
+                return true;
+            }
+        }
+
+        private void RecordFailure(MetadataServerStatus status, string sourceName, Exception exception)
+        {
+            status.LastFailure = DateTime.UtcNow;
+            status.ConsecutiveFailures++;
+            status.LastErrorMessage = exception?.Message;
+            status.ProbeInProgress = false;
+            status.ProbeStartedAt = null;
+            OpenCircuit(status, sourceName, exception?.Message);
         }
 
         public void ReportRateLimited(string sourceName, TimeSpan? retryAfter = null)
